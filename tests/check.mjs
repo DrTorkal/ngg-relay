@@ -63,7 +63,7 @@ async function run(overrides,fn){
      client.send(packet);assert.equal((await client.get())[0],want);
      return client;
    };
-   await fn({open,admit,http:'http://127.0.0.1:'+port});
+   await fn({open,admit,http:'http://127.0.0.1:'+port,output:()=>log});
  }finally{
    clients.forEach(ws=>ws.close());
    if(child.exitCode===null&&child.pid)child.kill();
@@ -71,14 +71,15 @@ async function run(overrides,fn){
    for(const secret of [key,label,normalize(label),named('H').slice(-32)])assert(!log.includes(secret),'Sensitive log value');
  }
 }
-await run({},async({http,open,admit})=>{
+await run({},async({http,open,admit,output})=>{
  const health=await (await fetch(http+'/healthz')).json();
  assert.equal(health.protocol,'NGGR4');assert.equal(health.revision,null);
  assert(!(await (await fetch(http)).text()).includes(fakeCommit));
  assert.equal((await fetch(http+'/relay')).status,400);
- await admit('NGGR3P'+'0'.repeat(32),3);
- await admit('NGGR4H'+'Z'.repeat(32),9);
- await admit(named('J'),6);
+ await (await admit('NGGR3P'+'0'.repeat(32),3)).ends();
+ await (await admit('NGGR4H'+'Z'.repeat(32),9)).ends();
+ await (await admit(named('J'),6)).ends();
+ assert(!output().includes(' ended'),'Unpaired probes logged as room disconnects');
  const host=await open();
  const header=named('H');
  host.send(header.slice(0,12));host.send(header.slice(12));assert.equal((await host.get())[0],0);
@@ -96,6 +97,7 @@ await run({},async({http,open,admit})=>{
  assert.deepEqual(await old.get(2),Buffer.from([33,44]));
  join.send([55,66]);assert.deepEqual(await host.get(2),Buffer.from([55,66]));
  host.close();second.close();await Promise.all([join.ends(),old.ends()]);
+ assert(output().includes(' ended'),'Missing paired disconnect diagnostics');
  const race=await Promise.all([open(),open()]);
  race.forEach((ws,i)=>ws.send(named('H',label,i?key:'ZYXWVUTSRQPN')));
  const answers=await Promise.all(race.map(async ws=>(await ws.get())[0]));

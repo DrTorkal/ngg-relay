@@ -529,7 +529,10 @@ namespace NggRelay
                 }
 
                 client.Close();
-                log("connection=" + id + " ended");
+                // Keep connection lifetimes paired with admission records. Empty
+                // health probes, invalid headers and rejected requests have no room.
+                if (room != null)
+                    log("connection=" + id + " ended");
             }
         }
 
