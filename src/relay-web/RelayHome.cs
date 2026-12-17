@@ -34,7 +34,7 @@ static class RelayHome
         .source{display:inline-block;padding:13px 20px;border-radius:9px;color:#102e2d;background:#fbe283;font-weight:700;text-decoration:none}
         .source:hover{background:#fff2b9}.note{font-size:14px}svg{display:block;width:100%;margin:22px 0}
         </style></head>
-        <body><main><header><span>NGG / RELAY 0.4.0</span><a href="/healthz">Health check</a></header>
+        <body><main><header><span>NGG / RELAY 0.4.1</span><a href="/healthz">Health check</a></header>
         <h1>Two players, one room.</h1>
         <p>Open <strong>F2 → Internet</strong> in the game. One player creates a room and sends the confirmed invite to a friend. The other pastes it and joins. Keep the full invite private.</p>
         <svg viewBox="0 0 720 118" aria-hidden="true">
@@ -57,7 +57,7 @@ static class RelayHome
         });
         app.MapGet("/", () => Results.Content(page,"text/html; charset=utf-8"));
         app.MapGet("/healthz", () => Results.Json(new {
-            status="ok", protocol="NGGR4", legacy="NGGR3", version="0.4.0",
+            status="ok", protocol="NGGR4", legacy="NGGR3", version="0.4.1",
             revision=published?commit:null, source=link
         }));
     }

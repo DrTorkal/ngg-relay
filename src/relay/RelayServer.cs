@@ -13,6 +13,56 @@ using System.Security.Cryptography;
 
 namespace NggRelay
 {
+    // Called under the same lock as registration. Use monotonic time. No timers
+    // or sleeping workers per refusal, and no extension for clicks during a wait.
+    internal sealed class AttemptCooldowns
+    {
+        internal readonly record struct Scope(string Source, string Room, bool Host)
+        {
+            // Empty cannot be a wire identifier. Separate abandoned reservations
+            // from name conflicts so a reroll after a collision can still work.
+            internal Scope AbandonedHosts => new(Source, "", true);
+        }
+        sealed record Strike(Scope Key, long At, int Count);
+        readonly Dictionary<Scope, Strike> recent = new();
+        readonly Queue<Strike> expiry = new();
+        const int QuietMs = 30000, Capacity = 8192;
+        static readonly int[] Seconds = { 0, 1, 2, 4, 5 };
+
+        void Trim(long now)
+        {
+            while (expiry.TryPeek(out var first) &&
+                   (now - first.At >= QuietMs || expiry.Count > Capacity))
+            {
+                expiry.Dequeue();
+                if (recent.TryGetValue(first.Key, out var current) && ReferenceEquals(first, current))
+                    recent.Remove(first.Key);
+            }
+        }
+
+        internal int Remaining(Scope key, long now)
+        {
+            Trim(now);
+            if (!recent.TryGetValue(key, out var last))
+                return 0;
+            long left = Seconds[last.Count - 1] * 1000L - (now - last.At);
+            return left <= 0 ? 0 : (int)((left + 999) / 1000);
+        }
+
+        internal void Miss(Scope key, long now)
+        {
+            if (Remaining(key, now) != 0)
+                return;
+            int count = recent.TryGetValue(key, out var last) ? Math.Min(last.Count + 1, Seconds.Length) : 1;
+            var next = new Strike(key, now, count);
+            recent[key] = next;
+            expiry.Enqueue(next);
+            Trim(now);
+        }
+
+        internal void Reset(Scope key) => recent.Remove(key);
+    }
+
     public sealed class RelayOptions
     {
         public int MaxRooms = 64, MaxClients = 128, PerIpClients = 32, AttemptsPerMinute = 120, RateBytesPerSecond = 65536;
@@ -76,6 +126,8 @@ namespace NggRelay
 
         sealed class Room
         {
+            public AttemptCooldowns.Scope HostScope;
+            public long RegisteredAt;
             public byte[] Proof;
             public bool Closing;
             public TcpClient Host, Guest;
@@ -93,6 +145,7 @@ namespace NggRelay
         }
 
         readonly object gate = new object ();
+        readonly AttemptCooldowns cooldowns = new();
         readonly Dictionary<string, Room> rooms = new Dictionary<string, Room>();
         readonly Dictionary<string, Limit> limits = new Dictionary<string, Limit>();
         readonly HashSet<TcpClient> clients = new HashSet<TcpClient>();
@@ -315,6 +368,9 @@ namespace NggRelay
                         ((SslStream)tls).AuthenticateAsServer(certificate, false, SslProtocols.Tls12, false);
                     phase = "request";
                     var timer = Stopwatch.StartNew();
+                    // The private loopback adapter prepends an opaque per-address tag.
+                    // Direct TLS uses the socket peer, never a client-supplied address.
+                    string source = certificate == null ? Read(tls, 32, timer, options.HandshakeTimeoutMs) : ip;
                     string request = Read(tls, 38, timer, options.HandshakeTimeoutMs);
                     if (request == "NGGR3P" + new string ('0', 32))
                     {
@@ -348,13 +404,20 @@ namespace NggRelay
                     }
 
                     Reply refusal = Reply.Unavailable;
+                    var scope = new AttemptCooldowns.Scope(source, code, host);
                     lock (gate)
                     {
                         if (stopped)
                             throw new IOException("Relay stopping.");
-                        rooms.TryGetValue(code, out Room found);
-                        bool matches = found != null && (!named || CryptographicOperations.FixedTimeEquals(proof, found.Proof));
+                        long now = Environment.TickCount64;
+                        int wait = cooldowns.Remaining(scope, now);
                         if (host)
+                            wait = Math.Max(wait, cooldowns.Remaining(scope.AbandonedHosts, now));
+                        rooms.TryGetValue(code, out Room found);
+                        bool matches = wait == 0 && found != null && (!named || CryptographicOperations.FixedTimeEquals(proof, found.Proof));
+                        if (wait > 0)
+                            refusal = (Reply)(10 + wait); // NGGR4 replies 11..15 carry seconds remaining.
+                        else if (host)
                         {
                             if (found != null)
                                 refusal = matches ? Reply.Existing : Reply.Duplicate;
@@ -364,6 +427,8 @@ namespace NggRelay
                             {
                                 room = new Room
                                 {
+                                    HostScope = scope,
+                                    RegisteredAt = now,
                                     Host = client,
                                     HostStream = tls,
                                     Proof = proof
@@ -381,11 +446,19 @@ namespace NggRelay
                                 room.Guest = client;
                                 room.GuestStream = tls;
                                 room.Handlers++;
+                                cooldowns.Reset(room.HostScope);
+                                cooldowns.Reset(room.HostScope.AbandonedHosts);
+                                cooldowns.Reset(scope);
                             }
                         }
 
                         if (room == null)
+                        {
+                            // Capacity and normal expiry are not mistakes by the player.
+                            if (wait == 0 && refusal != Reply.Capacity)
+                                cooldowns.Miss(scope, now);
                             rejected++;
+                        }
                     }
 
                     if (room == null)
@@ -484,6 +557,12 @@ namespace NggRelay
                 {
                     if (room != null)
                     {
+                        if (host && room.Guest == null && !room.Closing && !stopped)
+                        {
+                            long now = Environment.TickCount64;
+                            if (now - room.RegisteredAt < 10000)
+                                cooldowns.Miss(room.HostScope.AbandonedHosts, now);
+                        }
                         room.Closing = true;
                         Room current;
                         if (rooms.TryGetValue(code, out current) && Object.ReferenceEquals(current, room))

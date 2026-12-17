@@ -45,14 +45,16 @@ async function run(overrides,fn){
      return {
        send:bytes=>ws.send(Buffer.from(bytes)), close:()=>ws.close(),
        async get(count=1){
-         const stop=timeout(6000,'Timed out waiting for relay');
+         let stop;
          while(data.length<count){
            if(ws.readyState===WebSocket.CLOSED)throw Error('Closed too soon');
+           stop??=timeout(6000,'Timed out waiting for relay');
            await Promise.race([new Promise(resolve=>wake=resolve),stop]);
          }
          return Buffer.from(data.splice(0,count));
        },
        async ends(){
+         if(ws.readyState===WebSocket.CLOSED)return;
          const stop=timeout(6000,'Expected session to end');
          while(ws.readyState!==WebSocket.CLOSED)await Promise.race([new Promise(resolve=>wake=resolve),stop]);
        }
@@ -78,7 +80,7 @@ await run({},async({http,open,admit,output})=>{
  assert.equal((await fetch(http+'/relay')).status,400);
  await (await admit('NGGR3P'+'0'.repeat(32),3)).ends();
  await (await admit('NGGR4H'+'Z'.repeat(32),9)).ends();
- await (await admit(named('J'),6)).ends();
+ await (await admit(named('J','Missing Room'),6)).ends();
  assert(!output().includes(' ended'),'Unpaired probes logged as room disconnects');
  const host=await open();
  const header=named('H');
@@ -99,7 +101,7 @@ await run({},async({http,open,admit,output})=>{
  host.close();second.close();await Promise.all([join.ends(),old.ends()]);
  assert(output().includes(' ended'),'Missing paired disconnect diagnostics');
  const race=await Promise.all([open(),open()]);
- race.forEach((ws,i)=>ws.send(named('H',label,i?key:'ZYXWVUTSRQPN')));
+ race.forEach((ws,i)=>ws.send(named('H','Race Room',i?key:'ZYXWVUTSRQPN')));
  const answers=await Promise.all(race.map(async ws=>(await ws.get())[0]));
  assert.deepEqual([...answers].sort(),[0,4]);
  race.forEach(ws=>ws.close());
@@ -107,6 +109,39 @@ await run({},async({http,open,admit,output})=>{
  const again=await admit(named('H'),0);
  assert.equal((await again.get())[0],8);
  await admit(named('J'),6);
+});
+await run({NGG_PAIR_TIMEOUT_MS:'18000'},async({admit})=>{
+ // The first correction is free. Repeated failures for one role/name affect
+ // neither unrelated rooms nor existing connections. Early clicks never extend the wait.
+ const a=await admit(named('H','QuietPine','P7K'),0);
+ await admit(named('J','QuietPine','P7A'),6);
+ await admit(named('J','quietpine','P7B'),6);
+ await admit(named('J','QuietPine','P7K'),11);
+ const b=await admit(named('H','OtherPlace','V3J'),0);
+ await admit(named('J','OtherPlace','V3J'),1);assert.equal((await b.get())[0],1);
+ await delay(1100);
+ await admit(named('J','QuietPine','P7C'),6);
+ await admit(named('J','QuietPine','P7D'),12);
+ await delay(2100);
+ await admit(named('J','QuietPine','P7D'),6);
+ await admit(named('J','QuietPine','P7D'),14);
+ await delay(4100);
+ await admit(named('J','QuietPine','P7D'),6);
+ await admit(named('J','QuietPine','P7D'),15);
+ await delay(5100);
+ await admit(named('J','QuietPine','P7K'),1);assert.equal((await a.get())[0],1);
+ await admit(named('J','QuietPine','P7K'),7);
+ await admit(named('J','QuietPine','P7K'),7);
+});
+await run({},async({admit})=>{
+ for(const name of ['CoolBrook','SnowyHill']){
+   const host=await admit(named('H',name),0);host.close();
+   await host.ends();await delay(320);
+ }
+ await admit(named('H','AzureGlen'),11);
+ await admit(named('J','AzureGlen'),6);
+ await delay(1100);
+ await admit(named('H','AzureGlen'),0);
 });
 await run({NGG_PUBLIC_REPO:'example/relay',NGG_PER_IP_CLIENTS:'2'},async({http,open,admit})=>{
  const page=await fetch(http);
@@ -127,4 +162,4 @@ await run({NGG_RATE_BYTES_PER_SECOND:'1024',NGG_HANDSHAKE_TIMEOUT_MS:'500',NGG_I
  assert.equal((await c.get())[0],1);
  await Promise.all([c.ends(),d.ends()]);
 });
-console.log('PASS • private and public metadata, legacy and named pairs, separation, duplicate hosts, wrong invites, full rooms, capacity, expiry, re-use, timeouts, rate and per-address limits and log hygiene.');
+console.log('PASS • private and public metadata, legacy and named pairs, separation, duplicate hosts, wrong invites, 1/2/4/5 s cooldowns, rapid host cancellation, full rooms, capacity, expiry, re-use, timeouts, rate and per-address limits and log hygiene.');

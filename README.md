@@ -1,6 +1,6 @@
 # ngg-relay
 
-Open-source multiplayer relay for the Normal Golf Game mod. This standalone source builds the same two-player relay for Torkal's public service and independently hosted groups. Release **0.4.0** supports named rooms (NGGR4) and older private code rooms (NGGR3). It contains no game files. A service runs many separate rooms with one host and one guest each.
+Open-source multiplayer relay for the Normal Golf Game mod. This standalone source builds the same two-player relay for Torkal's public service and independently hosted groups. Release **0.4.1** supports named rooms (NGGR4) and older private code rooms (NGGR3). It contains no game files. A service runs many separate rooms with one host and one guest each.
 
 ## Play with a friend
 
@@ -21,7 +21,7 @@ These steps work for a person or an AI assistant using the operator's own accoun
 1. Use your own copy of this repository. Fork it or extract the relay source ZIP into a clean directory and upload only its files to a new Git repository. Include the hidden `.dockerignore`, `Dockerfile`, `render.yaml` and the complete `src` tree. Do not upload an installation, network.json, keys, logs or unrelated project history. A private repository needs its own Render Git provider grant.
 2. In [Render](https://dashboard.render.com/), select **New → Web Service**. Choose your repository, or paste the public Git URL and choose its default branch. Select **Docker**, repository root, `./Dockerfile`, Docker context `.`, **Free**, one instance and a region close to your group. Use an available service name, the health path `/healthz` and manual deploys. Keep the Docker startup command. No storage, external database, payment upgrade or personal TLS certificate is required. If Free is unavailable, stop and review the options with the operator.
 3. Alternatively, connect your repository using **New → Blueprint** with the provided [render.yaml](render.yaml). Review the proposal for one free Ohio service before applying. Use either this path or step 2. Deploy just one instance per address. The room registry lives inside the process.
-4. Wait for a **live** deploy. Copy the hostname Render actually assigns. Open `https://YOUR-HOST.onrender.com/healthz`. Expect `status` equal to `ok`, `version` equal to `0.4.0` and `protocol` equal to `NGGR4`. Leave `NGG_PUBLIC_REPO` unset for private operation. The independent server makes no callback to Torkal.
+4. Wait for a **live** deploy. Copy the hostname Render actually assigns. Open `https://YOUR-HOST.onrender.com/healthz`. Expect `status` equal to `ok`, `version` equal to `0.4.1` and `protocol` equal to `NGGR4`. Leave `NGG_PUBLIC_REPO` unset for private operation. The independent server makes no callback to Torkal.
 5. Save the following as UTF-8 **network.json** beside **NGG Mod Manager.exe**, one directory above Game, on both PCs. A flat legacy installation reads it beside the game executable. Replace the example hostname with your own. Keep the `wss` scheme and `/relay` path. Only the address belongs in this file.
 
 ```json
@@ -35,6 +35,9 @@ An operator who wants source links on a public fork can explicitly set `NGG_PUBL
 
 ## Troubleshooting and operating costs
 
+- With matching client 0.3.173 or newer, F2 shows the time left between attempts. After a mistake, correct the invite immediately. Repeated unsuccessful attempts in a 30-second window introduce waits of 1, 2, 4 and then 5 seconds. While waiting you can still edit the invite. The client clearly distinguishes a manual retry from automatic recovery.
+- The server independently checks repeated refusals by observed socket address, room identifier and host or guest role. It tracks abandoned host reservations under ten seconds across different room names for that address. Neither a blocked click nor an active pairing extends the wait. Pairing clears the applicable history, which also resets after 30 seconds without a counted attempt. The server bounds recent records in memory and never sends its internal address tag to a player.
+
 - A sleeping free service can take about a minute to wake. Wait through the connection progress, or disconnect to cancel. A wrong invite, full room, incompatible course, or a name collision does not mean an outage.
 - On an older private server such as 0.3.2, both players select **Legacy relay** under the private option and enter the same strong shared phrase. One chooses **Create Room** and the other **Join Room**. A legacy rejection can mean several things. Check the address, the server generation and the active reservation. After upgrading the server, turn off legacy mode on both PCs and create a fresh invite.
 - Set limits below as needed. Many players behind one network or a reverse proxy may share a remote address. The server uses the socket peer and ignores untrusted forwarded headers. Monitor rejection counts before adjusting caps. Test expected demand locally. Configuration ceilings do not guarantee hardware capacity.
@@ -46,6 +49,8 @@ An operator who wants source links on a public fork can explicitly set `NGG_PUBL
 The WebSocket subprotocol stays `ngg-relay-v3` for framing compatibility. Browser-origin upgrades, query strings and text frames are rejected. Clients send NGGR3 or NGGR4 followed by H or J and a 32-character ASCII hex identifier. Named rooms add a separate 32-character hex proof derived from the full normalized invite. The two generations use separate namespaces. The v3 health probe uses P and 32 zeroes. After pairing, the service forwards the binary stream. A game version mismatch is handled by the players' handshake.
 
 Responses are single bytes. 0 confirms host registration, 1 confirms pairing, 2 is an ambiguous legacy refusal, 3 confirms a legacy probe, 4 means name taken, 5 means room capacity, 6 means unavailable or incorrect invite, 7 means full, 8 means expired, 9 means invalid request and 10 means the same reservation already exists. Registration cannot evict a host. A joining player with an incorrect proof receives no confirmation that a room exists.
+
+NGGR4 responses 11 through 15 mean that the next attempt must wait 1 through 5 seconds, respectively. Older clients can show a generic version warning for these responses. Update both PCs for countdowns. NGGR3 keeps its ambiguous refusal. Existing capacity and request limits apply separately, and a hosting provider can request a longer wait with an HTTP Retry-After header.
 
 | Environment variable | Default | Meaning |
 | --- | ---: | --- |

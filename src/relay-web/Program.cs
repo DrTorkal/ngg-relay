@@ -22,6 +22,8 @@ class WebRelayProgram
     {
         public int Active, Attempts;
         public DateTime Since = DateTime.UtcNow;
+        // Only this opaque server-assigned tag crosses the internal loopback bridge.
+        public readonly byte[] Tag = System.Text.Encoding.ASCII.GetBytes(Guid.NewGuid().ToString("N"));
     }
 
     static readonly object gate = new object ();
@@ -67,8 +69,9 @@ class WebRelayProgram
         config.Validate();
     }
 
-    static int Admit(string ip)
+    static int Admit(string ip, out byte[] tag)
     {
+        tag = null;
         lock (gate)
         {
             Limit limit;
@@ -99,6 +102,7 @@ class WebRelayProgram
                 return 429;
             active++;
             limit.Active++;
+            tag = limit.Tag;
             return 0;
         }
     }
@@ -116,7 +120,7 @@ class WebRelayProgram
     {
         if (args.Length == 1 && args[0] == "--version")
         {
-            Console.WriteLine("NGG WebSocket relay 0.4.0 / NGGR4 + NGGR3");
+            Console.WriteLine("NGG WebSocket relay 0.4.1 / NGGR4 + NGGR3");
             return 0;
         }
 
@@ -162,7 +166,7 @@ class WebRelayProgram
 
                 // Do not trust arbitrary forwarded IP headers. A managed proxy may share this cap.
                 string ip = context.Connection.RemoteIpAddress == null ? "unknown" : context.Connection.RemoteIpAddress.ToString();
-                int denial = Admit(ip);
+                int denial = Admit(ip, out byte[] tag);
                 if (denial != 0)
                 {
                     context.Response.StatusCode = denial;
@@ -177,6 +181,7 @@ class WebRelayProgram
                     {
                         pipe.NoDelay = true;
                         await pipe.ConnectAsync(IPAddress.Loopback, relay.Port, cancel.Token);
+                        await pipe.GetStream().WriteAsync(tag, cancel.Token);
                         Task upload = Upload(socket, pipe.GetStream(), cancel.Token), download = Download(pipe.GetStream(), socket, cancel.Token);
                         Task done = await Task.WhenAny(upload, download);
                         // Preserve queued authenticated goodbye bytes on EOF: half-close writes,
