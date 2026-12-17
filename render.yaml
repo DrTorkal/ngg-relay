@@ -1,0 +1,31 @@
+{
+  "services": [
+    {
+      "type": "web",
+      "name": "ngg-relay",
+      "runtime": "docker",
+      "plan": "free",
+      "region": "ohio",
+      "numInstances": 1,
+      "dockerfilePath": "./Dockerfile",
+      "dockerContext": ".",
+      "healthCheckPath": "/healthz",
+      "autoDeployTrigger": "off",
+      "maxShutdownDelaySeconds": 10,
+      "envVars": [
+        {
+          "key": "PORT",
+          "value": "10000"
+        },
+        {
+          "key": "NGG_WEB_BIND",
+          "value": "0.0.0.0"
+        },
+        {
+          "key": "ASPNETCORE_ENVIRONMENT",
+          "value": "Production"
+        }
+      ]
+    }
+  ]
+}

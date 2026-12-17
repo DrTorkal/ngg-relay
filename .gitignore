@@ -1,0 +1,11 @@
+**/bin/
+**/obj/
+out/
+.vs/
+.idea/
+.env*
+network.json
+*.log
+*.pfx
+*.pem
+*.key
